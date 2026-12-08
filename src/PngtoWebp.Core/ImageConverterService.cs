@@ -235,7 +235,7 @@ public sealed class ImageConverterService
             image.AutoOrient();
             if (image.GetColorProfile() is not null)
             {
-                image.TransformColorSpace(ColorProfile.SRGB);
+                image.TransformColorSpace(ColorProfiles.SRGB);
             }
             else
             {
@@ -271,7 +271,7 @@ public sealed class ImageConverterService
         using (var canvas = new SKCanvas(opaque))
         {
             canvas.Clear(SKColors.White);
-            canvas.DrawBitmap(bitmap, 0, 0);
+            canvas.DrawBitmap(bitmap, 0, 0, new SKSamplingOptions(SKFilterMode.Nearest));
             canvas.Flush();
         }
 
