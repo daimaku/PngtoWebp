@@ -10,6 +10,8 @@
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AssemblyName>PngtoWebp</AssemblyName>
+    <ApplicationIcon>Assets\converter.ico</ApplicationIcon>
+    <Product>Image Converter</Product>
     <RootNamespace>PngtoWebp.Gui</RootNamespace>
   </PropertyGroup>
 

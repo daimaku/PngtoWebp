@@ -6,5 +6,7 @@ namespace PngtoWebp.Core;
 public enum OutputFormat
 {
     Webp = 0,
-    Svg = 1
+    Svg = 1,
+    Png = 2,
+    Jpg = 3
 }

@@ -11,12 +11,12 @@ public sealed record ConversionOptions
     public OutputFormat Format { get; init; } = OutputFormat.Webp;
 
     /// <summary>
-    /// Calidad del WebP entre 0 y 100. No se utiliza para SVG.
+    /// Calidad WebP o JPG entre 0 y 100. No se utiliza para PNG ni SVG.
     /// </summary>
     public int Quality { get; init; } = 80;
 
     /// <summary>
-    /// Cuando es true genera WebP lossless. No se utiliza para SVG.
+    /// Cuando es true genera WebP lossless. Solo aplica a WebP.
     /// </summary>
     public bool Lossless { get; init; }
 
@@ -34,6 +34,12 @@ public sealed record ConversionOptions
     /// Directorio de salida opcional.
     /// </summary>
     public string? OutputDirectory { get; init; }
+
+    /// <summary>
+    /// Rutas de origen del lote que no deben reemplazarse, incluso con Overwrite.
+    /// Deben ser absolutas y usar el comparador de rutas de la plataforma.
+    /// </summary>
+    public IReadOnlySet<string>? ProtectedInputPaths { get; init; }
 
     internal void Validate()
     {

@@ -11,6 +11,12 @@ internal static class Program
 
     private static async Task<int> Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--version")
+        {
+            Console.WriteLine(typeof(Program).Assembly.GetName().Version?.ToString(3));
+            return ExitSuccess;
+        }
+
         if (args.Length == 0 || args.Any(IsHelpArgument))
         {
             PrintHelp();
@@ -82,7 +88,7 @@ internal static class Program
 
                     if (!TryParseOutputFormat(formatText, out var format))
                     {
-                        Console.Error.WriteLine("Error: --format debe ser 'webp' o 'svg'.");
+                        Console.Error.WriteLine("Error: --format debe ser 'webp', 'png', 'jpg', 'jpeg' o 'svg'.");
                         return null;
                     }
 
@@ -161,6 +167,19 @@ internal static class Program
             return true;
         }
 
+        if (string.Equals(value, "png", StringComparison.OrdinalIgnoreCase))
+        {
+            format = OutputFormat.Png;
+            return true;
+        }
+
+        if (string.Equals(value, "jpg", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, "jpeg", StringComparison.OrdinalIgnoreCase))
+        {
+            format = OutputFormat.Jpg;
+            return true;
+        }
+
         format = default;
         return false;
     }
@@ -187,7 +206,7 @@ internal static class Program
     {
         if (batch.Total == 0)
         {
-            Console.WriteLine("No se encontraron imágenes PNG, JPG/JPEG o BMP para convertir.");
+            Console.WriteLine("No se encontraron imágenes compatibles para convertir.");
             return;
         }
 
@@ -250,23 +269,25 @@ internal static class Program
     {
         Console.WriteLine(
             """
-            PngtoWebp - Conversor PNG/JPG/BMP a WebP o SVG para .NET 8
+            Image Converter - PNG/JPG/BMP/HEIC/HEIF/WebP a WebP/PNG/JPG/SVG (.NET 8)
 
             USO
               pngtowebp <archivo-o-carpeta> [opciones]
 
             OPCIONES
               -o, --output <dir>     Directorio de salida.
-                  --format <formato> Formato: webp o svg. Default: webp.
-              -q, --quality <0-100>  Calidad WebP. Default: 80.
+                  --format <formato> Formato: webp, png, jpg/jpeg o svg. Default: webp.
+              -q, --quality <0-100>  Calidad WebP/JPG. Default: 80.
                   --lossless         Genera WebP lossless.
               -r, --recursive        Procesa subdirectorios.
               -f, --overwrite        Sobrescribe archivos existentes.
               -h, --help             Muestra esta ayuda.
+                  --version          Muestra la versión.
 
             EJEMPLOS
               pngtowebp "foto.png"
               pngtowebp "foto.png" --format svg
+              pngtowebp "IMG_1024.heic" --format jpg --quality 95
               pngtowebp "./imagenes" --format webp --recursive --quality 85
               pngtowebp "logo.png" --lossless
             """);

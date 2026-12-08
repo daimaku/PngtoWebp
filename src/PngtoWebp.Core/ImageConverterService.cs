@@ -1,10 +1,11 @@
 using System.Text;
+using ImageMagick;
 using SkiaSharp;
 
 namespace PngtoWebp.Core;
 
 /// <summary>
-/// Servicio reutilizable para convertir PNG, JPG/JPEG y BMP a WebP o SVG.
+/// Servicio reutilizable para convertir imágenes raster a WebP, PNG, JPG o SVG.
 /// </summary>
 public sealed class ImageConverterService
 {
@@ -13,7 +14,10 @@ public sealed class ImageConverterService
         ".png",
         ".jpg",
         ".jpeg",
-        ".bmp"
+        ".bmp",
+        ".heic",
+        ".heif",
+        ".webp"
     };
 
     public static bool IsSupported(string path) =>
@@ -37,7 +41,7 @@ public sealed class ImageConverterService
             if (!IsSupported(fullInputPath))
             {
                 throw new NotSupportedException(
-                    $"Formato no soportado: '{Path.GetExtension(fullInputPath)}'. Formatos permitidos: PNG, JPG/JPEG y BMP.");
+                    $"Formato no soportado: '{Path.GetExtension(fullInputPath)}'. Formatos permitidos: PNG, JPG/JPEG, BMP, HEIC/HEIF y WebP.");
             }
 
             var outputPath = BuildSingleFileOutputPath(fullInputPath, options);
@@ -79,6 +83,15 @@ public sealed class ImageConverterService
             .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
+        var protectedPaths = new HashSet<string>(
+            files.Select(Path.GetFullPath),
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        if (options.ProtectedInputPaths is not null)
+        {
+            protectedPaths.UnionWith(options.ProtectedInputPaths);
+        }
+
+        options = options with { ProtectedInputPaths = protectedPaths };
         var results = new List<ConversionResult>(files.Length);
 
         foreach (var file in files)
@@ -109,6 +122,14 @@ public sealed class ImageConverterService
     {
         var sourceBytes = new FileInfo(inputPath).Length;
 
+        if (PathsEqual(inputPath, outputPath) ||
+            options.ProtectedInputPaths?.Contains(Path.GetFullPath(outputPath)) == true)
+        {
+            return new ConversionResult(
+                inputPath, outputPath, ConversionStatus.Skipped, sourceBytes, 0,
+                "La salida coincide con un archivo original protegido.");
+        }
+
         if (File.Exists(outputPath) && !options.Overwrite)
         {
             return new ConversionResult(
@@ -136,8 +157,8 @@ public sealed class ImageConverterService
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            using var bitmap = SKBitmap.Decode(inputPath)
-                ?? throw new InvalidDataException($"No se pudo decodificar la imagen '{inputPath}'.");
+            using var bitmap = DecodeImage(inputPath);
+            cancellationToken.ThrowIfCancellationRequested();
 
             switch (options.Format)
             {
@@ -147,6 +168,14 @@ public sealed class ImageConverterService
 
                 case OutputFormat.Svg:
                     WriteSvg(bitmap, tempPath);
+                    break;
+
+                case OutputFormat.Png:
+                    WriteRaster(bitmap, tempPath, SKEncodedImageFormat.Png, 100);
+                    break;
+
+                case OutputFormat.Jpg:
+                    WriteJpeg(bitmap, tempPath, options.Quality);
                     break;
 
                 default:
@@ -192,6 +221,61 @@ public sealed class ImageConverterService
                 }
             }
         }
+    }
+
+    private static SKBitmap DecodeImage(string inputPath)
+    {
+        var extension = Path.GetExtension(inputPath);
+        if (extension.Equals(".heic", StringComparison.OrdinalIgnoreCase) ||
+            extension.Equals(".heif", StringComparison.OrdinalIgnoreCase))
+        {
+            var settings = new MagickReadSettings { Format = MagickFormat.Heic };
+            settings.SetDefine(MagickFormat.Heic, "primary-image", "true");
+            using var image = new MagickImage(inputPath, settings);
+            image.AutoOrient();
+            if (image.GetColorProfile() is not null)
+            {
+                image.TransformColorSpace(ColorProfile.SRGB);
+            }
+            else
+            {
+                image.ColorSpace = ColorSpace.sRGB;
+            }
+
+            image.Strip();
+            using var stream = new MemoryStream();
+            image.Write(stream, MagickFormat.Png);
+            stream.Position = 0;
+            return SKBitmap.Decode(stream)
+                ?? throw new InvalidDataException("No se pudo decodificar la imagen HEIC/HEIF.");
+        }
+
+        return SKBitmap.Decode(inputPath)
+            ?? throw new InvalidDataException($"No se pudo decodificar la imagen '{inputPath}'.");
+    }
+
+    private static void WriteRaster(SKBitmap bitmap, string tempPath, SKEncodedImageFormat format, int quality)
+    {
+        using var image = SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(format, quality)
+            ?? throw new InvalidOperationException($"El encoder {format} no pudo procesar la imagen.");
+        using var outputStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        data.SaveTo(outputStream);
+        outputStream.Flush(flushToDisk: true);
+    }
+
+    private static void WriteJpeg(SKBitmap bitmap, string tempPath, int quality)
+    {
+        // JPEG no admite transparencia: componer sobre fondo blanco.
+        using var opaque = new SKBitmap(new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Opaque));
+        using (var canvas = new SKCanvas(opaque))
+        {
+            canvas.Clear(SKColors.White);
+            canvas.DrawBitmap(bitmap, 0, 0);
+            canvas.Flush();
+        }
+
+        WriteRaster(opaque, tempPath, SKEncodedImageFormat.Jpeg, quality);
     }
 
     private static void WriteWebp(SKBitmap bitmap, string tempPath, ConversionOptions options)
@@ -258,6 +342,8 @@ public sealed class ImageConverterService
         {
             OutputFormat.Webp => ".webp",
             OutputFormat.Svg => ".svg",
+            OutputFormat.Png => ".png",
+            OutputFormat.Jpg => ".jpg",
             _ => throw new ArgumentOutOfRangeException(nameof(format), format, "Formato de salida no soportado.")
         };
 
@@ -266,6 +352,8 @@ public sealed class ImageConverterService
         {
             OutputFormat.Webp => "webp",
             OutputFormat.Svg => "svg",
+            OutputFormat.Png => "png",
+            OutputFormat.Jpg => "jpg",
             _ => throw new ArgumentOutOfRangeException(nameof(format), format, "Formato de salida no soportado.")
         };
 

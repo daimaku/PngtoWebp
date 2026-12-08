@@ -11,104 +11,39 @@ permissions:
 
 jobs:
   cli-smoke:
-    runs-on: ubuntu-latest
-
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-
-      - name: Restore CLI
-        run: dotnet restore src/PngtoWebp.Cli/PngtoWebp.Cli.csproj
-
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Build CLI
-        run: dotnet build src/PngtoWebp.Cli/PngtoWebp.Cli.csproj --configuration Release --no-restore
-
-      - name: Smoke test CLI help
-        run: dotnet run --project src/PngtoWebp.Cli/PngtoWebp.Cli.csproj --configuration Release --no-build -- --help
-
-      - name: Create smoke test BMP
-        shell: bash
-        run: |
-          mkdir -p /tmp/pngtowebp-smoke/input /tmp/pngtowebp-smoke/webp /tmp/pngtowebp-smoke/svg
-          python3 - <<'PY'
-          import struct
-          from pathlib import Path
-
-          path = Path('/tmp/pngtowebp-smoke/input/sample.bmp')
-          width = 2
-          height = 2
-          row_size = (width * 3 + 3) & ~3
-          pixel_data_size = row_size * height
-          file_size = 54 + pixel_data_size
-
-          header = bytearray()
-          header += b'BM'
-          header += struct.pack('<IHHI', file_size, 0, 0, 54)
-          header += struct.pack('<IIIHHIIIIII', 40, width, height, 1, 24, 0, pixel_data_size, 2835, 2835, 0, 0)
-
-          rows = [
-              bytes([0, 0, 255, 0, 255, 0]) + b'\x00\x00',
-              bytes([255, 0, 0, 255, 255, 255]) + b'\x00\x00',
-          ]
-
-          path.write_bytes(header + b''.join(rows))
-          PY
-
-      - name: Smoke test BMP to WebP conversion
-        shell: bash
-        run: |
-          dotnet run \
-            --project src/PngtoWebp.Cli/PngtoWebp.Cli.csproj \
-            --configuration Release \
-            --no-build \
-            -- /tmp/pngtowebp-smoke/input/sample.bmp \
-               --format webp \
-               --output /tmp/pngtowebp-smoke/webp \
-               --quality 80
-
-          test -s /tmp/pngtowebp-smoke/webp/sample.webp
-
-      - name: Smoke test BMP to SVG conversion
-        shell: bash
-        run: |
-          dotnet run \
-            --project src/PngtoWebp.Cli/PngtoWebp.Cli.csproj \
-            --configuration Release \
-            --no-build \
-            -- /tmp/pngtowebp-smoke/input/sample.bmp \
-               --format svg \
-               --output /tmp/pngtowebp-smoke/svg
-
-          test -s /tmp/pngtowebp-smoke/svg/sample.svg
-          grep -q '<svg' /tmp/pngtowebp-smoke/svg/sample.svg
-          grep -q 'data:image/png;base64,' /tmp/pngtowebp-smoke/svg/sample.svg
+        run: dotnet build src/PngtoWebp.Cli/PngtoWebp.Cli.csproj --configuration Release
+      - name: Install smoke test dependencies
+        run: python -m pip install pillow-heif==1.9.0
+      - name: Test all supported inputs and outputs
+        run: python tests/smoke.py
 
   desktop-windows:
     runs-on: windows-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-
       - name: Restore solution
         run: dotnet restore PngtoWebp.sln
-
       - name: Build solution
         run: dotnet build PngtoWebp.sln --configuration Release --no-restore
-
       - name: Publish Windows GUI
         run: dotnet publish src/PngtoWebp.Gui/PngtoWebp.Gui.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true --output publish/win-x64
-
       - name: Upload Windows GUI artifact
         uses: actions/upload-artifact@v4
         with:

@@ -18,6 +18,7 @@ public sealed class MainForm : Form
     private readonly CheckBox _losslessCheckBox = new();
     private readonly CheckBox _overwriteCheckBox = new();
     private readonly NumericUpDown _qualityNumeric = new();
+    private readonly Label _qualityLabel = new();
     private readonly ProgressBar _progressBar = new();
     private readonly Label _statusLabel = new();
 
@@ -26,7 +27,12 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "Image to WebP / SVG";
+        Text = $"Image Converter v{typeof(MainForm).Assembly.GetName().Version?.ToString(3)}";
+        var applicationIcon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        if (applicationIcon is not null)
+        {
+            Icon = applicationIcon;
+        }
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(900, 620);
         Size = new Size(1080, 720);
@@ -139,7 +145,7 @@ public sealed class MainForm : Form
         }, 0, 1);
 
         _formatComboBox.DropDownStyle = ComboBoxStyle.DropDownList;
-        _formatComboBox.Items.AddRange(["WebP", "SVG"]);
+        _formatComboBox.Items.AddRange(["WebP", "PNG", "JPG", "SVG"]);
         _formatComboBox.SelectedIndex = 0;
         _formatComboBox.Width = 120;
         _formatComboBox.Anchor = AnchorStyles.Left;
@@ -153,13 +159,10 @@ public sealed class MainForm : Form
             FlowDirection = FlowDirection.LeftToRight
         };
 
-        var qualityLabel = new Label
-        {
-            Text = "Calidad WebP:",
-            AutoSize = true,
-            Anchor = AnchorStyles.Left,
-            Padding = new Padding(0, 7, 6, 0)
-        };
+        _qualityLabel.Text = "Calidad WebP:";
+        _qualityLabel.AutoSize = true;
+        _qualityLabel.Anchor = AnchorStyles.Left;
+        _qualityLabel.Padding = new Padding(0, 7, 6, 0);
 
         _qualityNumeric.Minimum = 0;
         _qualityNumeric.Maximum = 100;
@@ -170,7 +173,7 @@ public sealed class MainForm : Form
         _losslessCheckBox.AutoSize = true;
         _losslessCheckBox.Padding = new Padding(10, 4, 0, 0);
 
-        webpOptions.Controls.Add(qualityLabel);
+        webpOptions.Controls.Add(_qualityLabel);
         webpOptions.Controls.Add(_qualityNumeric);
         webpOptions.Controls.Add(_losslessCheckBox);
         options.Controls.Add(webpOptions, 2, 1);
@@ -258,7 +261,7 @@ public sealed class MainForm : Form
         using var dialog = new OpenFileDialog
         {
             Title = "Seleccionar imágenes",
-            Filter = "Imágenes compatibles|*.png;*.jpg;*.jpeg;*.bmp|PNG|*.png|JPG/JPEG|*.jpg;*.jpeg|BMP|*.bmp|Todos los archivos|*.*",
+            Filter = "Imágenes compatibles|*.png;*.jpg;*.jpeg;*.bmp;*.heic;*.heif;*.webp|HEIC/HEIF|*.heic;*.heif|PNG|*.png|JPG/JPEG|*.jpg;*.jpeg|BMP|*.bmp|WebP|*.webp|Todos los archivos|*.*",
             Multiselect = true,
             CheckFileExists = true,
             RestoreDirectory = true
@@ -337,7 +340,7 @@ public sealed class MainForm : Form
         }
         else if (ignored > 0)
         {
-            _statusLabel.Text = "No se agregaron archivos compatibles. Formatos permitidos: PNG, JPG/JPEG y BMP.";
+            _statusLabel.Text = "No se agregaron archivos compatibles. Formatos permitidos: PNG, JPG/JPEG, BMP, HEIC/HEIF y WebP.";
         }
 
         UpdateUiState();
@@ -345,7 +348,7 @@ public sealed class MainForm : Form
 
     private void RemoveSelectedFiles()
     {
-        foreach (ListViewItem item in _filesList.SelectedItems)
+        foreach (var item in _filesList.SelectedItems.Cast<ListViewItem>().ToArray())
         {
             _filesList.Items.Remove(item);
         }
@@ -453,9 +456,12 @@ public sealed class MainForm : Form
         {
             Format = selectedFormat,
             Quality = (int)_qualityNumeric.Value,
-            Lossless = _losslessCheckBox.Checked,
+            Lossless = selectedFormat == OutputFormat.Webp && _losslessCheckBox.Checked,
             Overwrite = _overwriteCheckBox.Checked,
-            OutputDirectory = outputDirectory
+            OutputDirectory = outputDirectory,
+            ProtectedInputPaths = _filesList.Items.Cast<ListViewItem>()
+                .Select(item => Path.GetFullPath((string)item.Tag!))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase)
         };
 
         _progressBar.Minimum = 0;
@@ -491,14 +497,14 @@ public sealed class MainForm : Form
                 {
                     case ConversionStatus.Success:
                         successful++;
-                        item.SubItems[2].Text = selectedFormat == OutputFormat.Webp
+                        item.SubItems[2].Text = result.SavingsPercentage >= 0
                             ? $"OK · ahorro {result.SavingsPercentage:F1}%"
-                            : "OK · SVG generado";
+                            : $"OK · aumento {-result.SavingsPercentage:F1}%";
                         break;
 
                     case ConversionStatus.Skipped:
                         skipped++;
-                        item.SubItems[2].Text = "Omitido · ya existe";
+                        item.SubItems[2].Text = result.Message ?? "Omitido";
                         break;
 
                     case ConversionStatus.Failed:
@@ -548,18 +554,32 @@ public sealed class MainForm : Form
     }
 
     private OutputFormat GetSelectedFormat() =>
-        _formatComboBox.SelectedIndex == 1
-            ? OutputFormat.Svg
-            : OutputFormat.Webp;
+        _formatComboBox.SelectedIndex switch
+        {
+            1 => OutputFormat.Png,
+            2 => OutputFormat.Jpg,
+            3 => OutputFormat.Svg,
+            _ => OutputFormat.Webp
+        };
 
     private string GetSelectedFormatDisplayName() =>
-        GetSelectedFormat() == OutputFormat.Svg ? "SVG" : "WebP";
+        GetSelectedFormat() switch
+        {
+            OutputFormat.Png => "PNG",
+            OutputFormat.Jpg => "JPG",
+            OutputFormat.Svg => "SVG",
+            _ => "WebP"
+        };
 
     private void UpdateUiState()
     {
         var hasFiles = _filesList.Items.Count > 0;
         var customOutput = !_sameFolderCheckBox.Checked;
-        var isWebp = GetSelectedFormat() == OutputFormat.Webp;
+        var format = GetSelectedFormat();
+        var isWebp = format == OutputFormat.Webp;
+        var hasQuality = isWebp || format == OutputFormat.Jpg;
+        _qualityLabel.Text = format == OutputFormat.Jpg ? "Calidad JPG:" : "Calidad WebP:";
+        _qualityLabel.Enabled = !_isConverting && hasQuality;
 
         _addFilesButton.Enabled = !_isConverting;
         _removeSelectedButton.Enabled = !_isConverting && _filesList.SelectedItems.Count > 0;
@@ -568,7 +588,7 @@ public sealed class MainForm : Form
         _formatComboBox.Enabled = !_isConverting;
         _losslessCheckBox.Enabled = !_isConverting && isWebp;
         _overwriteCheckBox.Enabled = !_isConverting;
-        _qualityNumeric.Enabled = !_isConverting && isWebp;
+        _qualityNumeric.Enabled = !_isConverting && hasQuality;
         _outputTextBox.Enabled = !_isConverting && customOutput;
         _browseOutputButton.Enabled = !_isConverting && customOutput;
         _convertButton.Enabled = !_isConverting && hasFiles;
